@@ -39,16 +39,16 @@ async function main() {
       const synth = system?.includes('ONE useful final answer');
       const coding = JSON.stringify(body.messages).includes('वेब कोड बनाओ');
       if (coding && body.model === 'gemini-test' && !body.messages.some(m => m.role === 'tool')) {
-        return route.fulfill({ json: { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'write1', type: 'function', function: { name: 'project_write', arguments: JSON.stringify({ path: 'index.html', content: '<h1>तैयार</h1><script>document.querySelector("h1").textContent="कोड चला"; try { parent.document.body.dataset.intruded="yes" } catch(e) { document.body.dataset.isolated="yes" }</script>' }) } }] }, finish_reason: 'tool_calls' }] } });
+        return route.fulfill({ json: { model:body.model, choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'write1', type: 'function', function: { name: 'project_write', arguments: JSON.stringify({ path: 'index.html', content: '<h1>तैयार</h1><script>document.querySelector("h1").textContent="कोड चला"; try { parent.document.body.dataset.intruded="yes" } catch(e) { document.body.dataset.isolated="yes" }</script>' }) } }] }, finish_reason: 'tool_calls' }] } });
       }
       if (coding && anth && !synth) claudeSawFile = JSON.stringify(body.messages).includes('index.html');
       if (coding && synth) synthesisSawFile = JSON.stringify(body.messages).includes('index.html');
       const reply = synth ? 'यह तीनों का साझा जवाब है: प्रोजेक्ट में सोलर ऊर्जा लगाएँ।' : `${body.model} का योगदान: सोलर ऊर्जा और लागत देखें।`;
       if (synth) return route.fulfill({ contentType: 'text/event-stream', body: anth
-        ? `event: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\nevent: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } })}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n`
+        ? `event: message_start\ndata: ${JSON.stringify({type:"message_start",message:{model:body.model}})}\n\nevent: content_block_start\ndata: ${JSON.stringify({ type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } })}\n\nevent: content_block_delta\ndata: ${JSON.stringify({ type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: reply } })}\n\nevent: message_stop\ndata: {"type":"message_stop"}\n\n`
         : `data: ${JSON.stringify({ choices: [{ delta: { content: reply }, finish_reason: null }] })}\n\ndata: [DONE]\n\n` });
-      return route.fulfill({ json: anth ? { content: [{ type: 'text', text: reply }], stop_reason: 'end_turn' }
-        : { choices: [{ message: { role: 'assistant', content: reply }, finish_reason: 'stop' }] } });
+      return route.fulfill({ json: anth ? { model:body.model, content: [{ type: 'text', text: reply }], stop_reason: 'end_turn' }
+        : { model:body.model, choices: [{ message: { role: 'assistant', content: reply }, finish_reason: 'stop' }] } });
     });
     await page.goto(base);
     // A new user can add a connection without leaving the team setup.
@@ -111,8 +111,9 @@ async function main() {
     assert.equal(await page.locator('#topTitle').innerText(), 'सोलर प्रोजेक्ट');
     calls.length = 0; failGemini = true;
     await page.locator('#input').fill('इसकी लागत और समझाएँ।'); await page.locator('#sendBtn').click();
-    await page.waitForFunction(() => [...document.querySelectorAll('.team-status')].at(-1)?.textContent.includes('आंशिक साझा जवाब तैयार'));
-    assert.ok((await page.locator('.team-status').last().innerText()).includes('2/3'));
+    await page.waitForFunction(() => [...document.querySelectorAll('.team-status')].at(-1)?.textContent.includes('काम अधूरा रहा'));
+    assert.ok((await page.locator('.team-status').last().innerText()).includes('1/3'));
+    assert.equal(await page.locator('.msg.assistant > .content').last().innerText(), '');
     assert.ok(calls.every(c => JSON.stringify(c).includes('मेरे घर के लिए सोलर')));
     assert.ok(calls.every(c => JSON.stringify(c).includes('यह तीनों का साझा जवाब')));
     await page.waitForFunction(() => !document.querySelector('#sendBtn').classList.contains('stop'));
@@ -153,6 +154,15 @@ async function main() {
     await page.locator('#input').fill('एक मॉडल से सामान्य चैट'); await page.locator('#sendBtn').click();
     await page.waitForFunction(() => document.querySelector('.msg.assistant .content')?.textContent.includes('gpt-test'));
     assert.equal(await page.locator('.team-progress').count(), 0);
+    // A plain chat can reuse the three saved routes without opening setup.
+    await page.getByRole('button', { name:'मेनू', exact:true }).click();
+    await page.locator('#drawer [data-action="new-chat"]').click();
+    calls.length = 0;
+    await page.locator('#input').fill('तीनों AI मिलकर सौर ऊर्जा का एक फायदा समझाएँ।');
+    await page.locator('#sendBtn').click();
+    await page.waitForFunction(() => document.querySelector('.team-status')?.textContent.includes('साझा जवाब तैयार'));
+    assert.deepEqual(calls.map(body => body.model), ['gpt-test','gemini-test','claude-test','claude-test']);
+    assert.equal(await page.locator('dialog[open]').count(),0);
     // Older records kept a role label and configured model but no response host.
     const identity = 'तुम कहां से जवाब दे रहे हो तुम कौन सा मॉडल';
     await page.evaluate(question => {
@@ -205,7 +215,7 @@ async function main() {
     assert.match(await identityAnswer.innerText(), /Coarena/);
     assert.equal(calls.length, previousCalls);
     assert.deepEqual(errors, []);
-    console.log('PASS: mobile team setup, all 3 adapters, shared files/history, synthesis streaming, partial failure, stop, persistence, offline shell, normal chat; no page errors.');
+    console.log('PASS: mobile team setup, all 3 adapters, shared files/history, verified synthesis, required-member failure, stop, persistence, offline shell, normal chat; no page errors.');
     await context.close();
   } finally { await browser.close(); await new Promise(r => server.close(r)); }
 }

@@ -63,9 +63,9 @@ test('website mode stops without a combined answer if any required site fails', 
   const s = setup({ requireAll: true, turn: async args => {
     calls.push(args.model);
     if (args.model === 'gemini-test') throw new Error('website blocked');
-    args.onText('available'); return response();
+    args.onText('available'); return { ...response(), route:{host:'gateway.test', reportedModel:args.model} };
   } });
-  await assert.rejects(runTeam(s.opts), /Gemini से जवाब नहीं मिला/);
+  await assert.rejects(runTeam(s.opts), /Gemini का योगदान पूरा नहीं हुआ/);
   assert.deepEqual(calls, ['gpt-test', 'gemini-test']);
   assert.equal(s.events.members[1].status, 'error');
   assert.equal(s.events.members[2].status, 'stopped');
@@ -171,4 +171,25 @@ test('identity uses recorded roles and routes for older partial replies', () => 
   assert.match(visibleAnswer(message, question), /कनेक्शन · Coarena/);
   assert.doesNotMatch(visibleAnswer(message, question), /official model|जवाब का होस्ट/);
   assert.equal(visibleAnswer(message, 'something else'), 'sole contribution');
+});
+
+test('a gateway returning the same model for multiple roles cannot produce a shared answer', async () => {
+  const s = setup({requireAll:true, turn: async args => {
+    args.onText('provider reply');
+    return {...response(), route:{host:'gateway.test', reportedModel:'gpt-test'}};
+  }});
+  await assert.rejects(runTeam(s.opts), /Gemini.*gpt-test/);
+  assert.equal(s.events.output,'');
+  assert.equal(s.events.members[0].status,'done');
+  assert.equal(s.events.members[1].status,'error');
+});
+
+test('strict synthesis only publishes text after the final route is checked', async () => {
+  const s = setup({requireAll:true, turn: async args => {
+    args.onText('provider reply');
+    const reportedModel = args.system.includes('ONE useful final answer') ? '' : args.model;
+    return {...response(), route:{host:'gateway.test', reportedModel}};
+  }});
+  await assert.rejects(runTeam(s.opts), /मॉडल दर्ज नहीं/);
+  assert.equal(s.events.output,'');
 });

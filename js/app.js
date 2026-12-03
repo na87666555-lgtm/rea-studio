@@ -1,19 +1,19 @@
 import { planResearch, research, publicSourceUrl } from './research.js';
 import { openAnimationStudio, parseAnimationCommand } from './animation.js';
 import { parseDirectPython, runDirectPython } from './direct-python.js';
-import { blenderRequest, renderMovie, showMovies, releaseMovie } from './blender.js';
+import { blenderRequest, renderMovie, showMovies, releaseMovie } from './blender.js?ui=2';
 import { loadSettings, saveSettings, loadChats, saveChats, clearAll, uid } from './store.js';
 import { PRESETS, FORMATS, ApiError, streamChat, streamTurn, toolResultMessages, listModels, friendlyError, presetForKey, keyMismatch } from './providers.js';
 import { enabledTools, runTool, toolSystemPrompt, toolLabel, toolSettings } from './tools.js';
 import { addAttachment, getFile, deleteFiles, clearFiles, blobToBase64, formatSize, KIND_ICON, PY_UPLOAD_DIR } from './files.js';
 import { renderMarkdown, escapeHtml } from './markdown.js';
 import { acquire, release } from './queue.js';
-import { TEAM_ROLES, ROLE_NAMES, suggestTeam, resolveTeam, runTeam, configuredRoute, isIdentityQuestion, teamResultLabel, describeReply, routeDetails, visibleAnswer } from './team.js?ui=2';
+import { TEAM_ROLES, ROLE_NAMES, suggestTeam, resolveTeam, runTeam, configuredRoute, isIdentityQuestion, teamResultLabel, describeReply, routeDetails, visibleAnswer } from './team.js?ui=3';
 import { PROJECT_TOOLS, filesOf, writeProject, projectTool, projectContext, previewDocument } from './project.js';
 import { OfficialBridge, SITE_IDS, restoreOfficialBridge, clearOfficialBridgeStorage, pairOfficialBridge, parseWebsiteEdits, buildWebsitePrompt } from './official-bridge.js';
 
 // Bump together with version.json on every release.
-const APP_VERSION = '2026.11.28-1';
+const APP_VERSION = '2026.12.03-1';
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const NEW_TITLE = 'नई चैट';
@@ -24,10 +24,14 @@ let settings = loadSettings();
 let chats = loadChats();
 // Team projects are opened explicitly from history. Treat a project saved by
 // an earlier release the same way when restoring after an automatic update.
-let currentId = chats[0]?.team ? null : chats[0]?.id || null;
+function canReopen(chat) {
+  const last = chat?.messages?.at(-1);
+  return chat && (!chat.team || last?.movieJob || last?.movieVideo || (chat.autoTeam && last?.teamSummary && !last.error));
+}
+let currentId = canReopen(chats[0]) ? chats[0].id : null;
 try {
   const reopen = sessionStorage.getItem('rea.reopenChat');
-  if (chats.some(chat => chat.id === reopen && !chat.team)) currentId = reopen;
+  if (chats.some(chat => chat.id === reopen && canReopen(chat))) currentId = reopen;
   sessionStorage.removeItem('rea.reopenChat');
 } catch { /* storage optional */ }
 let view = 'chat';
@@ -251,7 +255,9 @@ function messageHtml(chat, m, i) {
 
 function teamProgressHtml(m, i) {
   const labels = { queued: 'कतार में', working: 'काम जारी है', done: 'योगदान मिला', error: 'त्रुटि', stopped: 'रुका' };
-  return `<div class="team-progress"><details class="team-contributions" data-mi="${i}"${m.teamOpen ? ' open' : ''}><summary>भूमिकाएँ और कनेक्शन देखें</summary>
+  const viaGateway = m.teamSummary && m.teamRuns.some(run =>
+    run?.route?.reportedModel && !['api.openai.com','generativelanguage.googleapis.com','api.anthropic.com'].includes(run.route.host));
+  return `<div class="team-progress">${viaGateway ? '<p class="hint">मॉडल के नाम API सेवा ने बताए हैं। नीचे हर जवाब का होस्ट और मॉडल देख सकते हैं।</p>' : ''}<details class="team-contributions" data-mi="${i}"${m.teamOpen ? ' open' : ''}><summary>भूमिकाएँ और कनेक्शन देखें</summary>
     ${m.teamRuns.map((run, index) => !run ? '' : `<article class="team-contribution"><h3>${ROLE_NAMES[index]} · ${escapeHtml(labels[run.status] || 'तैयारी')}</h3>
       <p class="hint">${escapeHtml(routeDetails(run))}</p>
       ${run.error ? `<p class="err-box">${escapeHtml(run.error)}</p>` : ''}${run.notice ? `<p class="hint">${escapeHtml(run.notice)}</p>` : ''}
@@ -438,6 +444,7 @@ async function runGeneration(chat, direct) {
       state.phase = 'streaming';
       if (direct.notice) {
         msg.serviceNotice = true;
+        if (direct.awaitingScene) msg.awaitingScene = true;
         msg.model = 'Rea Studio · स्थिति';
         msg.content = direct.notice;
       } else if (direct.movie) {
@@ -602,7 +609,8 @@ async function runTeamGeneration(chat) {
       getHistory: c => websiteMode ? buildWebsiteHistory(sharedMessages) : buildHistory(sharedMessages, c, sharedSettings),
       tools: websiteMode ? [] : [...enabledTools(sharedSettings), ...PROJECT_TOOLS], signal: controller.signal,
       getWorkspace: () => projectContext(chat),
-      ...(websiteMode ? { turn: officialWebsiteTurn, requireAll: true, afterMember: (i, result) => saveWebsiteEdits(chat, i, result) } : {}),
+      requireAll: true,
+      ...(websiteMode ? { turn: officialWebsiteTurn, afterMember: (i, result) => saveWebsiteEdits(chat, i, result) } : {}),
       executeTool: async (name, args, signal) => {
         if (PROJECT_TOOLS.some(t => t.name === name)) {
           const previous = structuredClone(chat.workspace || { files: {} });
@@ -651,9 +659,39 @@ function startAssistant(chat, direct = null) {
   runGeneration(chat, direct);
 }
 
-function directFor(chat, text, attachments) {
-  const movie = blenderRequest(text, attachments);
-  if (movie) return movie.notice ? {notice:movie.notice} : {movie};
+function asksForTeam(text) {
+  return /(?:तीनों|तीन|3)\s*(?:मॉडल|ए\s*आई|AI|वेबसाइट|मिलकर|मिल\s*कर)|all three (?:models|ais|websites)|three ais/i.test(text) ||
+    (/chatgpt|चैटजीपीटी|चैटगुप्त/i.test(text) && /gemini|जेमिनी/i.test(text) && /claude|क्लॉड|क्लाउड/i.test(text) && /मिलकर|मिल कर|एक साथ|साझा|together/i.test(text));
+}
+
+function chooseChatTeam(chat, text) {
+  const explicit = asksForTeam(text);
+  if (explicit && /वेबसाइट|मेरे खात|वेब लॉगिन|websites?|logged.in accounts?/i.test(text)) {
+    chat.team = {mode:'website', members:[], coordinator:2};
+    return;
+  }
+  if (chat.team || (!explicit && (chat.singleModel || /एक मॉडल|single model/i.test(text)))) return;
+  // A recognisable, configured team can start from a new ordinary chat.
+  if (explicit || !chat.messages.length) {
+    if (officialBridge && SITE_IDS.every(id => officialBridge.acknowledged[id])) {
+      chat.team = {mode:'website', members:[], coordinator:2};
+      return;
+    }
+    const suggested = {mode:'api', members:suggestTeam(settings.connections), coordinator:2};
+    const saved = chats.filter(c => c.team && c.team.mode !== 'website').map(c => c.team);
+    for (const team of [...saved, suggested]) {
+      try { resolveTeam(team, settings.connections); } catch { continue; }
+      chat.team = structuredClone(team);
+      return;
+    }
+  }
+  if (officialBridge && (explicit || (!conn(chat.connectionId) && !defaultConn()))) {
+    chat.team = {mode:'website', members:[], coordinator:2};
+  }
+}
+
+function directFor(chat, text, attachments, movie) {
+  if (movie) return movie.notice ? movie : {movie};
   const python = parseDirectPython(text);
   if (python) return python.error ? { notice: python.error } : { python };
   if (!attachments?.length && isIdentityQuestion(text)) return { identity: true };
@@ -666,14 +704,16 @@ function directFor(chat, text, attachments) {
     const connection = conn(chat?.connectionId) || defaultConn();
     if (connection && (chat?.model || connection.defaultModel)) return null;
   }
+  if (asksForTeam(text)) return null;
   const plan = planResearch(text, settings, attachments);
   return plan ? { plan } : null;
 }
 
-function requestRoute(chat, text, attachments, skipReconnect = false) {
-  let direct = directFor(chat, text, attachments);
+function requestRoute(chat, text, attachments, skipReconnect = false, movie = blenderRequest(text, attachments)) {
+  let direct = directFor(chat, text, attachments, movie);
+  if (!direct && !chat.team && asksForTeam(text)) return {notice:'इस फ़ोन पर ChatGPT, Gemini और Claude के तीन तैयार कनेक्शन नहीं मिले। इस संदेश पर किसी मॉडल से साझा जवाब नहीं लिया गया।'};
   if (direct?.reconnect && skipReconnect) {
-    const plan = planResearch(text, settings, attachments);
+    const plan = asksForTeam(text) ? null : planResearch(text, settings, attachments);
     direct = plan ? { plan } : null;
   }
   if (direct) return direct;
@@ -683,7 +723,7 @@ function requestRoute(chat, text, attachments, skipReconnect = false) {
     if (!officialBridge?.session || !SITE_IDS.every(id => officialBridge.acknowledged[id])) return unavailable('तीनों वेबसाइट खातों का लॉगिन अभी तैयार नहीं है, इसलिए इस काम पर उनका साझा जवाब शुरू नहीं हुआ।');
     if ([...(attachments || []), ...chat.messages.flatMap(m => m.attachments || [])].some(a => a.kind !== 'text')) return { notice: 'वेबसाइट टीम अभी टेक्स्ट और कोड फ़ाइलें पढ़ सकती है। इस तरह की संलग्न फ़ाइल उसमें नहीं भेजी गई।' };
   } else if (chat?.team) {
-    try { resolveTeam(chat.team, settings.connections); } catch { return unavailable('तीनों भूमिकाओं के लिए पूरा AI कनेक्शन उपलब्ध नहीं है।'); }
+    try { resolveTeam(chat.team, settings.connections); } catch (error) { return unavailable('तीनों भूमिकाओं के लिए पूरा AI कनेक्शन उपलब्ध नहीं है। '+error.message); }
   } else {
     const c = conn(chat?.connectionId) || defaultConn();
     if (!c || !(chat?.model || c.defaultModel)) return unavailable('इस काम के लिए AI का जवाब चाहिए, लेकिन इस फोन में कोई तैयार मॉडल कनेक्शन उपलब्ध नहीं है।');
@@ -737,7 +777,10 @@ async function onSubmit(e) {
     location.assign(new URL('call.html', document.baseURI));
     return;
   }
-  const animation = !pendingFiles.length && parseAnimationCommand(text);
+  const previous = chat && lastMsg(chat);
+  const movie = blenderRequest(text, pendingFiles, previous?.awaitingScene) ||
+    (previous?.movieComposer && !/रद्द|cancel|रहने दो|छोड़ो/i.test(text) ? blenderRequest('Blender रेंडर करो '+text, pendingFiles) : null);
+  const animation = !movie && !pendingFiles.length && parseAnimationCommand(text);
   if (animation) {
     try {
       await openAnimationStudio(animation);
@@ -746,10 +789,11 @@ async function onSubmit(e) {
     return;
   }
   if (!chat) { chat = createChat(); currentId = chat.id; }
-  // A phone already paired to the three websites can use them from ordinary
-  // chat. Existing selected API conversations keep their own route.
-  if (!chat.team && !conn(chat.connectionId) && !defaultConn() && officialBridge) chat.team = { mode: 'website', members: [], coordinator: 2 };
-  const direct = requestRoute(chat, text, pendingFiles);
+  if (!chat.team && !movie && !parseDirectPython(text) && !isIdentityQuestion(text)) {
+    chooseChatTeam(chat, text);
+    if (chat.team) chat.autoTeam = true;
+  }
+  const direct = requestRoute(chat, text, pendingFiles, false, movie);
   input.value = '';
   autosize();
   const attachments = pendingFiles;
@@ -772,7 +816,8 @@ function retry(i) {
     delete saved.error; delete saved.stopped; saved.pending=true;
     runGeneration(chat,{movie:{resume:true}}); return;
   }
-  const direct = requestRoute(chat, message.content, message.attachments);
+  const movie = blenderRequest(message.content, message.attachments, chat.messages[i - 2]?.awaitingScene);
+  const direct = requestRoute(chat, message.content, message.attachments, false, movie);
   const previous = chat.messages[i];
   if (previous.movieVideo) { releaseMovie(previous.movieVideo); deleteFiles([previous.movieVideo]).catch(()=>{}); }
   chat.messages.splice(i, 1);
@@ -883,6 +928,13 @@ function clearOfficialScreen() {
   syncScreenControls();
 }
 function refreshOfficialSiteLabel(host = '') {
+  const verified = SITE_IDS.filter(site => officialBridge?.session && officialBridge.acknowledged[site]);
+  $('#phoneAccounts').hidden = !!officialBridge?.session;
+  $('#useWebsiteTeam').hidden = verified.length !== SITE_IDS.length;
+  for (const button of $('#officialControls').querySelectorAll('[data-action="official-site"]')) {
+    button.textContent = SITE_NAMES[button.dataset.site] + (verified.includes(button.dataset.site) ? ' ✓' : '');
+    button.setAttribute('aria-pressed', String(button.dataset.site === officialSite));
+  }
   const done = !!officialBridge?.acknowledged[officialSite];
   $('#officialSite').textContent = `${SITE_NAMES[officialSite]}${host ? ` · ${host}` : ''} · ${done ? 'खाते का सत्र और चैट मिले' : 'आपके खाते की जाँच बाकी है'}`;
 }
@@ -895,10 +947,11 @@ function openOfficialDialog({ reconnect = true } = {}) {
   $('#officialManual').open = false;
   $('#officialReconnect').hidden = true;
   $('#officialManage').hidden = !officialBridge;
-  officialStatus(officialBridge?.session ? 'अपनी वेबसाइट चुनें और उसकी स्क्रीन खोलें।' : 'यह फ़ोन निजी ब्राउज़र सेवा से नहीं जुड़ा है। सेवा का जोड़ने वाला लिंक हो तो उसे इसी ब्राउज़र में खोलें। सामान्य खोज, Python और 3D के लिए यहाँ कुछ भरना ज़रूरी नहीं है।');
+  officialStatus(officialBridge?.session ? 'Rea के ब्राउज़र में अपने खाते खोलें।' : officialBridge ? 'इस फ़ोन का सहेजा हुआ कनेक्शन खुल रहा है…' : 'साझा चैट से अभी कोई वेबसाइट खाता जुड़ा नहीं है। Rea की निजी ब्राउज़र सेवा का आमंत्रण इस फ़ोन पर खोलने से यहाँ लॉगिन शुरू होगा।');
   refreshOfficialSiteLabel();
   if (!$('#officialDialog').open) $('#officialDialog').showModal();
-  if (reconnect && officialBridge) connectOfficial();
+  if (officialBridge?.session) viewOfficial();
+  else if (reconnect && officialBridge) connectOfficial();
 }
 async function connectPairLink() {
   if (!pairLink || officialActionBusy || officialTeamBusy) return;
@@ -985,16 +1038,25 @@ async function viewOfficial(step = 0) {
     screen.hidden = false;
     officialScreenSite = site;
     syncScreenControls();
+    if (typeof data.acknowledged === 'boolean') bridge.acknowledged[site] = data.acknowledged;
     refreshOfficialSiteLabel(data.host || '');
     if (data.securityCheck) previewStatus('वेबसाइट सुरक्षा-जाँच दिखा रही है। इसे वेबसाइट पर पूरा करें।', true);
     else if (step === 5) previewStatus('अगर अब भी सिर्फ़ लोगो है, ऊपर “लॉगिन पेज खोलें” दबाएँ।', true);
     else previewStatus('');
-    if (step < 5) previewTimer = setTimeout(() => viewOfficial(step + 1), [1500, 2500, 4000, 6000, 8000][step]);
+    // Keep following the visible login page while the owner verifies on their phone.
+    // Closing or hiding it cancels polling, as does starting a team request.
+    if (!bridge.acknowledged[site] && !data.securityCheck) {
+      previewTimer = setTimeout(() => viewOfficial(Math.min(step + 1, 5)), [1500, 2500, 4000, 6000, 8000, 10000][step]);
+    }
   } catch (e) {
     if (previewRequest !== request || !dialog.open || document.hidden || (request.signal.aborted && request.signal.reason?.name === 'AbortError')) return;
     officialScreenSite = ''; // The previous frame may be seen, but not acted on.
     syncScreenControls();
     $('#officialReconnect').hidden = e.status !== 401;
+    if (e.status === 401) {
+      bridge.session = ''; bridge.acknowledged = {}; refreshOfficialSiteLabel();
+      officialStatus('Rea का ब्राउज़र सत्र समाप्त हो गया। “सेव कनेक्शन से फिर जुड़ें” दबाएँ।');
+    }
     previewStatus(e.message + (hadFrame ? ' पिछली तस्वीर दिख रही है।' : ''), true);
   } finally {
     clearTimeout(timeout);
@@ -1185,8 +1247,8 @@ async function testTeamModel(i, button) {
   setTeamStatus(i, `${c.name} से ${model} का जवाब जाँच रहे हैं…`);
   try {
     let answer = '';
-    await streamChat({ conn: c, model, system: '', messages: [{ role: 'user', content: 'Reply with the word OK.' }], signal: AbortSignal.timeout(30000), onDelta: t => { answer += t; } });
-    setTeamStatus(i, answer.trim() ? `${c.name} ने ${model} नाम वाले अनुरोध पर जवाब दिया। API ने वास्तव में कौन-सा मॉडल चलाया, इसकी स्वतंत्र पुष्टि इससे नहीं होती।` : `${c.name} से खाली जवाब मिला।`);
+    const result = await streamChat({ conn: c, model, system: '', messages: [{ role: 'user', content: 'Reply with the word OK.' }], signal: AbortSignal.timeout(30000), onDelta: t => { answer += t; } });
+    setTeamStatus(i, answer.trim() ? `${c.name} ने ${model} नाम वाले अनुरोध पर जवाब दिया। ${routeDetails({route:result?.route})}। आंतरिक मॉडल की स्वतंत्र पुष्टि नहीं हुई।` : `${c.name} से खाली जवाब मिला।`);
   } catch (error) { setTeamStatus(i, `${c.name}: ${friendlyError(error).title}`); }
   finally { button.disabled = false; }
 }
@@ -1278,6 +1340,7 @@ function saveModelDialog(e) {
   let chat = current();
   if (!chat) { chat = createChat(); currentId = chat.id; }
   chat.connectionId = c.id;
+  chat.singleModel = true;
   chat.model = model;
   chat.system = $('#mdSystem').value.trim();
   settings.defaultConnectionId = c.id;
@@ -1846,13 +1909,26 @@ function onClick(e) {
   if (!b) return;
   const id = b.dataset.id;
   switch (b.dataset.action) {
-    case 'blender-demo':
-      show('chat');
-      if (!$('#input').value.trim() && !pendingFiles.length) {
-        $('#input').value='Blender का नमूना रेंडर करो';
-        $('#composer').requestSubmit();
-      } else toast('पहले अपना लिखा हुआ संदेश भेजें।');
-      break;
+    case 'compose-movie': {
+      const chat = current() || createChat();
+      currentId = chat.id; show('chat');
+      if (running.has(chat.id)) { toast('चैट का मौजूदा काम पूरा होने दें।'); break; }
+      if (!lastMsg(chat)?.awaitingScene) {
+        chat.messages.push({role:'assistant', model:'Blender', serviceNotice:true, awaitingScene:true, movieComposer:true, ts:Date.now(),
+          content:'अपने वीडियो का दृश्य लिखें। रंग, आकृति और अवधि बता सकते हैं।'});
+        touch(chat); persistChats(true); renderChat();
+      }
+      $('#input').focus(); break;
+    }
+    case 'use-website-team': {
+      if (!officialBridge?.session || !SITE_IDS.every(site => officialBridge.acknowledged[site])) break;
+      const chat = current() || createChat();
+      if (running.has(chat.id)) { toast('चैट का मौजूदा काम पूरा होने दें।'); break; }
+      currentId = chat.id; chat.team = {mode:'website', members:[], coordinator:2}; chat.autoTeam = true;
+      touch(chat); persistChats(true); $('#officialDialog').close();
+      if ($('#teamDialog').open) $('#teamDialog').close();
+      show('chat'); $('#input').focus(); break;
+    }
     case 'resume-chat':
       $('#officialDialog').close();
       if ($('#teamDialog').open) $('#teamDialog').close();

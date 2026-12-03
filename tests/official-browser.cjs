@@ -59,6 +59,13 @@ async function main() {
     await page.evaluate(existingApiKey => localStorage.setItem('rea.v1.settings', JSON.stringify({ connections: [{ id: 'existing', name: 'Coarena', baseUrl: 'https://coarena.ai/api/v1', format: 'openai', apiKey: existingApiKey, defaultModel: 'test-existing' }], defaultConnectionId: 'existing' })), existingApiKey);
     await page.reload();
     screenshot = (await page.screenshot({ type: 'jpeg' })).toString('base64');
+    await page.locator('#accountBtn').click();
+    const phoneLinks = page.locator('#phoneAccounts a:visible');
+    assert.deepEqual(await phoneLinks.evaluateAll(links => links.map(a => new URL(a.href).hostname)),
+      ['chatgpt.com','gemini.google.com','claude.ai']);
+    assert.equal(await page.locator('#useWebsiteTeam').isVisible(),false);
+    assert.equal(await page.locator('#officialUrl').isVisible(),false);
+    await page.locator('#officialDialog [data-action="close-dialog"]').click();
     await openTeamSettings(page);
     await page.locator('#tdMode').selectOption('website');
     assert.equal(await page.locator('#teamApiFields').isHidden(), true);

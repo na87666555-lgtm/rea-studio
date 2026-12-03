@@ -14,7 +14,7 @@
   <link rel="stylesheet" href="css/app.css?ui=5">
   <link rel="stylesheet" href="css/animation.css">
   <script type="module" src="js/animation.js"></script>
-  <script type="module" src="js/app.js?ui=9"></script>
+  <script type="module" src="js/app.js?ui=10"></script>
 </head>
 <body>
   <div id="app">
@@ -27,7 +27,7 @@
         <button type="button" class="btn primary block" data-action="new-chat">+ नई चैट</button>
         <details class="drawer-options"><summary>और विकल्प</summary>
         <button type="button" class="btn block" id="openAnimation">3D ऐनिमेशन</button>
-        <button type="button" class="btn block" data-action="blender-demo">Blender से MP4 बनाएँ</button>
+        <button type="button" class="btn block" data-action="compose-movie">अपना Blender वीडियो बनाएँ</button>
         <a class="btn block call-link" href="call.html">वीडियो कॉल</a>
         <button type="button" id="projectBtn" class="btn block" data-action="open-project" hidden>प्रोजेक्ट कोड</button>
         <button type="button" id="modelChip" class="btn block" data-action="open-model" hidden>मॉडल चुनें</button>
@@ -49,6 +49,7 @@
         <button type="button" class="icon-btn only-mobile" data-action="open-drawer" aria-label="मेनू">☰</button>
         <button type="button" id="backBtn" class="icon-btn" data-action="show-chat" aria-label="वापस" hidden>←</button>
         <div class="topbar-title" id="topTitle">Rea Studio</div>
+        <button type="button" class="btn small" data-action="official-browser" id="accountBtn">लॉगिन</button>
         <button type="button" id="plainChatBtn" class="btn small" data-action="new-chat" hidden>सामान्य चैट</button>
       </header>
 
@@ -118,17 +119,17 @@
   <dialog id="officialDialog" class="dlg official-dialog">
     <div class="project-header"><h2>🌐 वेबसाइट लॉगिन</h2><button type="button" class="btn small" data-action="close-dialog">बंद करें</button></div>
     <p id="officialStatus" class="hint" role="status"></p>
-    <button type="button" class="btn primary" data-action="resume-chat">चैट पर लौटें</button>
-    <details class="setup-options" id="officialManual">
-      <summary>ब्राउज़र सेवा की सेटिंग</summary>
-      <p class="hint">अपनी निजी Rea ब्राउज़र सेवा का पता और उसी का पासकोड डालें। सेवा आपकी लॉगिन स्क्रीन देख सकती है। यहाँ Google, ChatGPT या Claude का पासवर्ड न डालें।</p>
-      <label>सेवा का HTTPS पता<input id="officialUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://…"></label>
-      <label>सेवा का पासकोड<input id="officialToken" type="password" autocomplete="off" spellcheck="false"></label>
-      <button type="button" class="btn" data-action="official-connect">सेवा जोड़ें</button>
-      <div class="row wrap" id="officialManage" hidden><button type="button" class="btn" data-action="official-close-session">सत्र बंद करें</button><button type="button" class="btn danger" data-action="official-forget">फ़ोन का कनेक्शन हटाएँ</button></div>
-    </details>
+    <button type="button" class="btn primary" id="useWebsiteTeam" data-action="use-website-team" hidden>तीनों खातों से इसी चैट में पूछें</button>
+    <div id="phoneAccounts" hidden>
+      <p class="hint">अपने फ़ोन की वेबसाइट पर खाता खोलें। उस टैब का लॉगिन Rea की साझा चैट को खाते की अनुमति नहीं देता।</p>
+      <div class="row wrap">
+        <a class="btn" href="https://chatgpt.com/auth/login" target="_blank" rel="noopener noreferrer">ChatGPT खोलें</a>
+        <a class="btn" href="https://gemini.google.com/app" target="_blank" rel="noopener noreferrer">Gemini खोलें</a>
+        <a class="btn" href="https://claude.ai/login" target="_blank" rel="noopener noreferrer">Claude खोलें</a>
+      </div>
+    </div>
     <div id="officialControls" hidden>
-      <p class="hint">फ़ोन का कनेक्शन सेव है; इसकी 10 मिनट की सीमा नहीं है। नीचे वेबसाइट की स्क्रीन पर अपनी ID से लॉगिन करें। फोन में पहले से खुला खाता यहाँ अपने-आप नहीं आता।</p>
+      <p class="hint">साझा चैट के लिए नीचे वेबसाइट चुनें और उसकी स्क्रीन पर अपने खाते से लॉगिन करें।</p>
       <div class="row wrap"><button type="button" class="btn small" data-action="official-site" data-site="chatgpt">ChatGPT</button><button type="button" class="btn small" data-action="official-site" data-site="gemini">Gemini</button><button type="button" class="btn small" data-action="official-site" data-site="claude">Claude</button></div>
       <p id="officialSite" class="hint"></p>
       <div class="row wrap"><button type="button" class="btn primary" data-action="official-login">लॉगिन पेज खोलें</button><button type="button" class="btn" data-action="official-reconnect" id="officialReconnect" hidden>सेव कनेक्शन से फिर जुड़ें</button></div>
@@ -141,6 +142,14 @@
       <button type="button" class="btn primary" data-action="official-ack" disabled>मेरे खाते की जाँच करें</button>
       <p class="hint">लॉगिन के बाद जाँच करें। बटन दबाने से लॉगिन नहीं होता। प्रीमियम प्लान वेबसाइट पर अपने खाते में देखें। सेवा दोबारा शुरू होने या वेबसाइट का सत्र समाप्त होने पर फिर लॉगिन करना पड़ सकता है; फ़ोन का कनेक्शन सेव रहता है।</p>
     </div>
+    <details class="setup-options" id="officialManual">
+      <summary>ब्राउज़र सेवा की सेटिंग</summary>
+      <p class="hint">अपनी निजी Rea ब्राउज़र सेवा का पता और उसी का पासकोड डालें। सेवा आपकी लॉगिन स्क्रीन देख सकती है। यहाँ Google, ChatGPT या Claude का पासवर्ड न डालें।</p>
+      <label>सेवा का HTTPS पता<input id="officialUrl" type="url" autocomplete="off" spellcheck="false" placeholder="https://…"></label>
+      <label>सेवा का पासकोड<input id="officialToken" type="password" autocomplete="off" spellcheck="false"></label>
+      <button type="button" class="btn" data-action="official-connect">सेवा जोड़ें</button>
+      <div class="row wrap" id="officialManage" hidden><button type="button" class="btn" data-action="official-close-session">सत्र बंद करें</button><button type="button" class="btn danger" data-action="official-forget">फ़ोन का कनेक्शन हटाएँ</button></div>
+    </details>
   </dialog>
 
   <dialog id="projectDialog" class="dlg project-dialog">
