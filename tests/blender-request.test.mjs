@@ -1,0 +1,31 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {blenderRequest} from '../js/blender.js';
+test('install request from the screenshot routes to Blender rather than an LLM',()=>{
+ assert.match(blenderRequest('अपने सिस्टम में ब्लेंडर इंस्टॉलकरो').notice, /किस चीज़ का वीडियो/);
+ assert.deepEqual(blenderRequest('Blender का नमूना रेंडर करो'),{example:true});
+ assert.match(blenderRequest('Blender में लाल रंग का घूमता 3D घन बनाओ').source, /"cube".*#ef4848/);
+ assert.match(blenderRequest('Blender में ५ सेकंड का गोला बनाओ').source,/seconds=5/);
+ assert.ok(blenderRequest('Blender में अंतरिक्षयान का वीडियो बनाओ').prompt);
+ assert.equal(blenderRequest('Blender कैसे इंस्टॉल करूँ?'),null);
+ assert.equal(blenderRequest('Python चलाओ'),null);
+ const ring=blenderRequest('दो सेकंड का नीला छल्ला घूमता हुआ MP4 बनाओ');
+ assert.match(ring.source,/seconds=2/);
+ assert.match(ring.source,/"torus".*#3885ff/);
+ assert.match(blenderRequest('२ सेकंड का नीला छल्ला घूमता हुआ MP4 बनाओ').source,/seconds=2/);
+ assert.ok(blenderRequest('Blender इंस्टॉल करो और चाँद पर एक घर का वीडियो बनाओ').prompt);
+ const pair=blenderRequest('लाल घन और नीला छल्ला MP4 बनाओ').source;
+ assert.match(pair,/"cube".*#ef4848/);
+ assert.match(pair,/"torus".*#3885ff/);
+ assert.ok(blenderRequest('लाल घन और बिल्ली MP4 बनाओ').prompt);
+ assert.match(blenderRequest('नीला छल्ला',[],true).source,/"torus"/);
+ assert.equal(blenderRequest('नीला छल्ला'),null);
+ assert.ok(blenderRequest('वीडियो बनाओ').notice);
+ assert.equal(blenderRequest('वीडियो कॉल शुरू करो'),null);
+ assert.equal(blenderRequest('वीडियो के लिए स्क्रिप्ट बनाओ'),null);
+});
+test('explicit scene code or a Python attachment is used as submitted',()=>{
+ const script='shape("cone", color="#abcdef")';
+ assert.equal(blenderRequest('Blender चलाओ\n```python\n'+script+'\n```').source,script);
+ assert.equal(blenderRequest('Blender चलाओ',[{id:'f',name:'scene.py',size:200}]).file,'f');
+});
