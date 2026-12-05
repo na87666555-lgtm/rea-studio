@@ -59,6 +59,7 @@ function createBridge({ token, origin, executablePath, launch = chromium.launch.
   let pairing = null;
   const expectedToken = token;
   const movies = createMovieJobs();
+  const liveCylinder = require('./render/live-cylinder.cjs').createCylinderStream();
 
   function sign(payload) { return crypto.createHmac('sha256', expectedToken).update(payload).digest('base64url'); }
   function issueDeviceToken() {
@@ -221,6 +222,9 @@ function createBridge({ token, origin, executablePath, launch = chromium.launch.
         return res.end();
       }
       if (req.method === 'POST' && !(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) throw error(415, 'JSON अनुरोध आवश्यक है।');
+      if (url.pathname === '/v1/live-cylinder' && req.method === 'POST') {
+        return liveCylinder(req, res, await body(req), origin, error);
+      }
       if (url.pathname === '/v1/pair' && req.method === 'POST') {
         const data = await body(req);
         if (!pairing || pairing.expires <= Date.now() || pairing.failures >= 10 || typeof data.code !== 'string' || data.code.length > 128 || !crypto.timingSafeEqual(hash(data.code), pairing.codeHash)) {
