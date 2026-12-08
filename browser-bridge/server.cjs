@@ -222,6 +222,7 @@ function createBridge({ token, origin, executablePath, launch = chromium.launch.
         return res.end();
       }
       if (req.method === 'POST' && !(req.headers['content-type'] || '').toLowerCase().startsWith('application/json')) throw error(415, 'JSON अनुरोध आवश्यक है।');
+      if (url.pathname === '/v1/live-cylinder' && req.method === 'GET') return send(res, 200, { liveCylinder: true });
       if (url.pathname === '/v1/live-cylinder' && req.method === 'POST') {
         return liveCylinder(req, res, await body(req), origin, error);
       }

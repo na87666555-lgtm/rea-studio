@@ -35,14 +35,22 @@ def install_in_blender(radius=1.0, height=2.0, sides=40, stream=False):
     import json
     import time
 
-    obj = None
-    material = bpy.data.materials.new("Glazed turquoise")
+    obj = next((item for item in bpy.context.scene.objects
+                if item.type == 'MESH' and item.get('rea_live_cylinder')), None)
+    material = bpy.data.materials.get("Rea • glazed turquoise") or bpy.data.materials.new("Rea • glazed turquoise")
     material.diffuse_color = (0.043, 0.51, 0.43, 1.0)
     material.use_nodes = True
     shader = material.node_tree.nodes.get("Principled BSDF")
     shader.inputs["Base Color"].default_value = material.diffuse_color
     shader.inputs["Roughness"].default_value = 0.30
-    for stage, vertices, faces in cylinder_steps(radius, height, sides):
+    steps = iter(cylinder_steps(radius, height, sides))
+
+    def advance():
+        nonlocal obj
+        try:
+            stage, vertices, faces = next(steps)
+        except StopIteration:
+            return None
         mesh = bpy.data.meshes.new("Cylinder " + stage)
         mesh.from_pydata(vertices, [], faces)
         mesh.materials.append(material)
@@ -52,17 +60,29 @@ def install_in_blender(radius=1.0, height=2.0, sides=40, stream=False):
         if obj is None:
             obj = bpy.data.objects.new("Rea Cylinder", mesh)
             bpy.context.collection.objects.link(obj)
+            obj['rea_live_cylinder'] = True
         else:
             previous, obj.data = obj.data, mesh
-            bpy.data.meshes.remove(previous)
+            if not previous.users:
+                bpy.data.meshes.remove(previous)
         bpy.context.view_layer.update()
         if stream:
             print("REA " + json.dumps(dict(stage=stage, version=bpy.app.version_string,
                 vertices=[list(v.co) for v in mesh.vertices],
                 faces=[list(f.vertices) for f in mesh.polygons])), flush=True)
             time.sleep(0.42)
-        elif not bpy.app.background:
-            bpy.ops.wm.redraw_timer(type='DRAW_WIN_SWAP', iterations=1)
+        return 0.43
+
+    advance()
+    if bpy.app.background:
+        while advance() is not None:
+            pass
+    else:
+        previous_timer = bpy.app.driver_namespace.get('rea_cylinder_timer')
+        if previous_timer and bpy.app.timers.is_registered(previous_timer):
+            bpy.app.timers.unregister(previous_timer)
+        bpy.app.driver_namespace['rea_cylinder_timer'] = advance
+        bpy.app.timers.register(advance, first_interval=0.43)
     bpy.context.view_layer.objects.active = obj
     obj.select_set(True)
     return obj
